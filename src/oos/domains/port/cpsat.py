@@ -188,19 +188,26 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
             if asc_iv[y.id]:
                 cumulative(asc_iv[y.id], asc_dem[y.id], int(m.asc_cap[y.id][0]), f"asc_{y.id}")
     if m.cfg.use_yard:
+        # time-varying capacity cap(t) = C0 - bg*t (bg < 0: trucks clear imports, room grows), modelled as a
+        # constant capacity Cmax plus hourly blocker intervals of demand Cmax - cap(t_hour_start)
+        step = max(1, int(60 // dt))
         for y in st.blocks:
             ivs, dem = list(yard_iv[y.id]), list(yard_dem[y.id])
             if not ivs:
                 continue
-            cap = int(math.floor(y.capacity_teu * p.yard_max_util - y.occupancy_teu))
-            if cap < 0:
-                continue  # already above threshold: SGS fallback handles it, validator will warn
-            if y.bg_teu_per_h > 0:
-                step = int(60 // dt)
-                for k, s0 in enumerate(range(step, H, step)):
-                    ivs.append(md.NewIntervalVar(s0, H - s0, H, f"bg_{y.id}_{k}"))
-                    dem.append(int(math.ceil(y.bg_teu_per_h)))
-            cumulative(ivs, dem, cap, f"yard_{y.id}")
+            C0 = y.capacity_teu * p.yard_max_util - y.occupancy_teu
+            T_h = H * dt / 60.0
+            Cmax = C0 + max(0.0, -y.bg_teu_per_h) * T_h
+            if Cmax <= 0:
+                continue  # never any room: SGS fallback flags it and the validator reports it
+            for k, s0 in enumerate(range(0, H, step)):
+                cap_t = C0 - y.bg_teu_per_h * (s0 * dt / 60.0)
+                d = int(math.ceil(Cmax - max(0.0, cap_t)))
+                if d > 0:
+                    e0 = min(H, s0 + step)
+                    ivs.append(md.NewIntervalVar(s0, e0 - s0, e0, f"cap_{y.id}_{k}"))
+                    dem.append(d)
+            cumulative(ivs, dem, int(math.floor(Cmax)), f"yard_{y.id}")
 
     # diversity: differ from earlier solutions in at least min_diff vessels' options
     for prev in avoid or []:
