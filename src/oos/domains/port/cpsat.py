@@ -45,7 +45,7 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
     st, p, dt, H = m.st, m.p, m.dt, m.T
     md = cp_model.CpModel()
     gap = int(math.ceil(p.berth_gap_min / dt))
-    SCALE = 1000.0
+    SCALE = 1e5  # integer objective precision: per-minute coefficients must not round to zero
     inc = m.inc
 
     FIXED: set = set()  # interval objects that belong to frozen vessels
