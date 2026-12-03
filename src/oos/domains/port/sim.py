@@ -113,8 +113,11 @@ def healthiest_chooser(items):
 
 class PortSim:
     def __init__(self, st: TerminalState, plan: Plan, seed: int, agg: int = 1, dispatch_policy=None,
-                 enforce_agv_level: bool = False):
+                 enforce_agv_level: bool = False, log: bool = False):
         self.st, self.plan, self.p, self.agg = st, plan, st.params, max(1, int(agg))
+        # optional operations logs (crane moves, AGV trips, charging, yard snapshots, crane failures)
+        self.logs: dict[str, list] | None = (
+            {"crane_moves": [], "agv_trips": [], "charging": [], "yard_snapshots": [], "qc_failures": []} if log else None)
         # False: planned AGV level is the planner's assumption; the dispatcher shares AGVs freely (default)
         self.enforce_agv_level = enforce_agv_level
         self.S = Streams(seed)
@@ -321,12 +324,19 @@ class PortSim:
             if h_new >= q.ttf_age:  # breakdown during this move
                 self.k["qc_failures"] += 1
                 repair = float(lognormal_from_mean_cv(frng, q.mttr, 0.5))
+                if self.logs is not None:
+                    self.logs["qc_failures"].append({"t": env.now, "qc": q.id, "vessel": c.v.id,
+                                                     "repair_min": round(repair, 1), "age_h": round(q.age, 1)})
                 yield env.timeout(repair)
                 q.age *= 0.5
                 q.ttf_age = q.age + weibull_residual(frng, q.k, q.lam, q.age)
                 h_new = q.age + cyc / 60.0
             self.k["risk"] += (h_new / q.lam) ** q.k - (q.age / q.lam) ** q.k
             yield env.timeout(cyc)
+            if self.logs is not None:
+                self.logs["crane_moves"].append({"t_start": env.now - cyc, "t_end": env.now, "vessel": c.v.id,
+                                                 "berth": c.berth, "qc": q.id, "kind": mv[0], "cycle_min": round(cyc, 3),
+                                                 "agv": agv.id})
             q.age = h_new
             q.op_h += cyc / 60.0
             self.k["qc_moves"] += A
@@ -349,9 +359,16 @@ class PortSim:
             mult += p.lane_alpha * n * n
         noise = float(lognormal_from_mean_cv(self.S.get("agv", u.id), 1.0, 0.1))
         t = d / p.agv_speed_mps / 60.0 * mult * noise
+        t_start = self.env.now
         yield self.env.timeout(t)
         if block is not None:
             block.heading -= 1
+        if self.logs is not None:
+            self.logs["agv_trips"].append({"t_start": t_start, "t_end": self.env.now, "agv": u.id,
+                                           "from_x": u.x, "from_y": u.y, "to_x": tx, "to_y": ty,
+                                           "km": round(d / 1000.0, 3), "loaded": loaded,
+                                           "dest_block": block.id if block is not None else None,
+                                           "battery_before": round(u.battery, 4)})
         km = d / 1000.0 * self.agg
         self.k["agv_loaded_km" if loaded else "agv_empty_km"] += km
         u.battery = max(0.0, u.battery - d / 1000.0 * p.agv_kwh_per_km / u.cap_kwh)
@@ -432,6 +449,9 @@ class PortSim:
         if env.now <= self.st.now + p.horizon_min:
             self.k["charge_peak"] = max(self.k["charge_peak"], self.charging_now)
         t = max(0.0, p.battery_target - u.battery) * u.cap_kwh / p.charge_kw * 60.0
+        if self.logs is not None:
+            self.logs["charging"].append({"t_start": env.now, "t_end": env.now + t, "agv": u.id,
+                                          "soc_before": round(u.battery, 4), "soc_after": p.battery_target})
         yield env.timeout(t)
         self.k["charge_kwh"] = self.k.get("charge_kwh", 0.0) + max(0.0, p.battery_target - u.battery) * u.cap_kwh * self.agg
         u.battery = max(u.battery, p.battery_target)
@@ -448,6 +468,9 @@ class PortSim:
             delta = b.bg * 0.5 + rng.normal(0, 6.0)
             b.occ = min(b.cap, max(0.0, b.occ + delta))
             self.yard_peak = max(self.yard_peak, b.occ / b.cap)
+            if self.logs is not None:
+                self.logs["yard_snapshots"].append({"t": env.now, "block": b.id, "occupancy_teu": round(b.occ, 1),
+                                                    "util": round(b.occ / b.cap, 4), "asc_queue": b.asc.queue_len})
 
     # ------------------------------------------------------------------------------------------
     def run(self) -> dict[str, float]:

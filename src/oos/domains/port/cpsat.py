@@ -24,6 +24,8 @@ import time
 
 from .planning import TERM_SCALE, PortPlanningModel, Schedule
 
+LAST: dict = {}  # diagnostics of the last solve (status, model validation, stats)
+
 
 def available() -> bool:
     try:
@@ -43,7 +45,7 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
     st, p, dt, H = m.st, m.p, m.dt, m.T
     md = cp_model.CpModel()
     gap = int(math.ceil(p.berth_gap_min / dt))
-    SCALE = 1000.0
+    SCALE = 1e5  # integer objective precision: per-minute coefficients must not round to zero
     inc = m.inc
 
     FIXED: set = set()  # interval objects that belong to frozen vessels
@@ -56,7 +58,7 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
     yard_iv: dict[str, list] = {y.id: [] for y in st.blocks}
     yard_dem: dict[str, list] = {y.id: [] for y in st.blocks}
     obj = []
-    S, P, OPTS = {}, {}, {}
+    S, P, OPTS, BOUNDS = {}, {}, {}, {}
 
     if not hasattr(m, "ref") and incumbent is not None:
         init = m.choice_from_plan(incumbent)
@@ -79,6 +81,7 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
             ub = max(lb, H - min(o.dur for o in opts) - gap)
         Sv = md.NewIntVar(lb, ub, f"S_{vid}")
         S[vid], OPTS[vid] = Sv, opts
+        BOUNDS[vid] = (lb, ub)
         lits = []
         for i, o in enumerate(opts):
             lit = md.NewBoolVar(f"p_{vid}_{i}")
@@ -133,8 +136,9 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
                 big = H * dt + 10000
                 md.Add(dt * Sv - s_inc <= tol + big * chg)
                 md.Add(s_inc - dt * Sv <= tol + big * chg)
-                md.AddHint(same[0], 1)
-                md.AddHint(Sv, max(lb, min(ub, m.slot(a.start))))
+                if hint is None:  # the full annealer hint (below) supersedes this partial one
+                    md.AddHint(same[0], 1)
+                    md.AddHint(Sv, max(lb, min(ub, m.slot(a.start))))
             else:
                 md.Add(chg == 1)
             obj.append(int(round(wcoef("changes"))) * chg)
@@ -184,19 +188,26 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
             if asc_iv[y.id]:
                 cumulative(asc_iv[y.id], asc_dem[y.id], int(m.asc_cap[y.id][0]), f"asc_{y.id}")
     if m.cfg.use_yard:
+        # time-varying capacity cap(t) = C0 - bg*t (bg < 0: trucks clear imports, room grows), modelled as a
+        # constant capacity Cmax plus hourly blocker intervals of demand Cmax - cap(t_hour_start)
+        step = max(1, int(60 // dt))
         for y in st.blocks:
             ivs, dem = list(yard_iv[y.id]), list(yard_dem[y.id])
             if not ivs:
                 continue
-            cap = int(math.floor(y.capacity_teu * p.yard_max_util - y.occupancy_teu))
-            if cap < 0:
-                continue  # already above threshold: SGS fallback handles it, validator will warn
-            if y.bg_teu_per_h > 0:
-                step = int(60 // dt)
-                for k, s0 in enumerate(range(step, H, step)):
-                    ivs.append(md.NewIntervalVar(s0, H - s0, H, f"bg_{y.id}_{k}"))
-                    dem.append(int(math.ceil(y.bg_teu_per_h)))
-            cumulative(ivs, dem, cap, f"yard_{y.id}")
+            C0 = y.capacity_teu * p.yard_max_util - y.occupancy_teu
+            T_h = H * dt / 60.0
+            Cmax = C0 + max(0.0, -y.bg_teu_per_h) * T_h
+            if Cmax <= 0:
+                continue  # never any room: SGS fallback flags it and the validator reports it
+            for k, s0 in enumerate(range(0, H, step)):
+                cap_t = C0 - y.bg_teu_per_h * (s0 * dt / 60.0)
+                d = int(math.ceil(Cmax - max(0.0, cap_t)))
+                if d > 0:
+                    e0 = min(H, s0 + step)
+                    ivs.append(md.NewIntervalVar(s0, e0 - s0, e0, f"cap_{y.id}_{k}"))
+                    dem.append(d)
+            cumulative(ivs, dem, int(math.floor(Cmax)), f"yard_{y.id}")
 
     # diversity: differ from earlier solutions in at least min_diff vessels' options
     for prev in avoid or []:
@@ -218,13 +229,17 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
                 continue
             for o, lit in zip(OPTS[vid], lits, strict=True):
                 md.AddHint(lit, 1 if o == po[0] else 0)
-            md.AddHint(S[vid], int(min(max(po[1], 0), H)))
+            lo, hi = BOUNDS[vid]
+            md.AddHint(S[vid], int(min(max(po[1], lo), hi)))
     md.Minimize(sum(obj) if obj else 0)
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = float(time_limit)
     solver.parameters.num_workers = int(workers)
     solver.parameters.random_seed = int(seed)
     status = solver.Solve(md)
+    LAST.clear()
+    LAST.update({"status": solver.StatusName(status), "validation": md.Validate(),
+                 "wall_s": solver.WallTime()})
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return None
     placed = {}
