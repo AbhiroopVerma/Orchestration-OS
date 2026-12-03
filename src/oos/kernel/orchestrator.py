@@ -154,6 +154,10 @@ class Orchestrator:
         rows = []
         for n in names:
             s, sp = report.plans[pid].kpis[n], specs[n]
+            base = report.plans[report.baseline_id].kpis[n].mean
+            material = abs(s.diff_mean) >= 0.005 * max(abs(base), sp.scale)
+            if not material and n != report.primary:
+                continue  # no material change: keep the explanation short
             # report delta in the KPI's own direction: value change (plan - baseline)
             sign = -1.0 if sp.direction == "min" else 1.0
             delta = sign * s.diff_mean
