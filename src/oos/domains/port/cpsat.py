@@ -25,6 +25,9 @@ import time
 from .planning import TERM_SCALE, PortPlanningModel, Schedule
 
 
+LAST: dict = {}  # diagnostics of the last solve (status, model validation, stats)
+
+
 def available() -> bool:
     try:
         import ortools.sat.python.cp_model  # noqa: F401
@@ -225,6 +228,10 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
     solver.parameters.num_workers = int(workers)
     solver.parameters.random_seed = int(seed)
     status = solver.Solve(md)
+    LAST.clear()
+    LAST.update({"status": solver.StatusName(status), "validation": md.Validate(),
+                 "wall_s": solver.WallTime(), "n_vars": len(md.Proto().variables),
+                 "n_constraints": len(md.Proto().constraints)})
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return None
     placed = {}
