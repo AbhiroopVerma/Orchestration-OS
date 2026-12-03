@@ -136,8 +136,9 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
                 big = H * dt + 10000
                 md.Add(dt * Sv - s_inc <= tol + big * chg)
                 md.Add(s_inc - dt * Sv <= tol + big * chg)
-                md.AddHint(same[0], 1)
-                md.AddHint(Sv, max(lb, min(ub, m.slot(a.start))))
+                if hint is None:  # the full annealer hint (below) supersedes this partial one
+                    md.AddHint(same[0], 1)
+                    md.AddHint(Sv, max(lb, min(ub, m.slot(a.start))))
             else:
                 md.Add(chg == 1)
             obj.append(int(round(wcoef("changes"))) * chg)
@@ -221,7 +222,7 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
                 continue
             for o, lit in zip(OPTS[vid], lits, strict=True):
                 md.AddHint(lit, 1 if o == po[0] else 0)
-            md.AddHint(S[vid], int(min(max(po[1], 0), H)))
+            md.AddHint(S[vid], int(min(max(po[1], S[vid].Proto().domain[0]), S[vid].Proto().domain[-1])))
     md.Minimize(sum(obj) if obj else 0)
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = float(time_limit)
