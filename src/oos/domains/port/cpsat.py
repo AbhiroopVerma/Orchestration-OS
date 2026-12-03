@@ -34,7 +34,9 @@ def available() -> bool:
 
 
 def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_limit: float = 10.0,
-          seed: int = 0, workers: int = 8, avoid: list[Schedule] | None = None, min_diff: int = 2) -> Schedule | None:
+          seed: int = 0, workers: int = 8, avoid: list[Schedule] | None = None, min_diff: int = 2,
+          hint: Schedule | None = None) -> Schedule | None:
+    """``hint``: a full solution (e.g. from the annealer) used as warm start; strongly recommended."""
     from ortools.sat.python import cp_model
 
     t0 = time.perf_counter()
@@ -44,6 +46,7 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
     SCALE = 1000.0
     inc = m.inc
 
+    FIXED: set = set()  # interval objects that belong to frozen vessels
     berth_iv: dict[str, list] = {b.id: [] for b in st.berths}
     zone_iv: dict[str, list] = {z: [] for z in st.zones}
     zone_dem: dict[str, list] = {z: [] for z in st.zones}
@@ -82,6 +85,9 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
             lits.append(lit)
             berth_iv[o.berth].append(md.NewOptionalFixedSizeIntervalVar(Sv, o.dur + gap, lit, f"b_{vid}_{i}"))
             iv = md.NewOptionalFixedSizeIntervalVar(Sv, o.dur, lit, f"w_{vid}_{i}")
+            if vid in m.fixed:
+                FIXED.add(iv)
+                md.Add(lit == 1)
             zone_iv[o.zone].append(iv)
             zone_dem[o.zone].append(o.cranes)
             if m.cfg.use_agv:
@@ -93,7 +99,10 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
                         asc_dem[blk].append(d)
             if m.cfg.use_yard and o.import_teu > 0:
                 # import stock counted from the end of the call (matches the SGS model)
-                yard_iv[o.yard].append(md.NewOptionalIntervalVar(Sv + o.dur, H - Sv - o.dur, H, lit, f"y_{vid}_{i}"))
+                yiv = md.NewOptionalIntervalVar(Sv + o.dur, H - Sv - o.dur, H, lit, f"y_{vid}_{i}")
+                yard_iv[o.yard].append(yiv)
+                if vid in m.fixed:
+                    FIXED.add(yiv)
                 yard_dem[o.yard].append(int(math.ceil(o.import_teu)))
             # linear option costs
             c = wcoef("agv_km") * o.agv_km + wcoef("risk") * o.risk
@@ -130,6 +139,15 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
                 md.Add(chg == 1)
             obj.append(int(round(wcoef("changes"))) * chg)
 
+    def cumulative(ivs, dem, cap, name):
+        """Frozen calls are already happening: if their demand alone exceeds capacity, shrink their demand
+        to fit (the overload is a fact of the current state, not a decision) so the model stays feasible."""
+        fixed_total = sum(d for iv, d in zip(ivs, dem, strict=True) if iv in FIXED)
+        if fixed_total > cap and fixed_total > 0:
+            f = cap / fixed_total
+            dem = [int(d * f) if iv in FIXED else d for iv, d in zip(ivs, dem, strict=True)]
+        md.AddCumulative(ivs, dem, int(cap))
+
     for ivs in berth_iv.values():
         if ivs:
             md.AddNoOverlap(ivs)
@@ -147,7 +165,7 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
                 ivs.append(md.NewIntervalVar(0, L, L, f"down_{q.id}"))
                 dem.append(1)
         if ivs:
-            md.AddCumulative(ivs, dem, n)
+            cumulative(ivs, dem, n, f"qc_{z}")
     if m.cfg.use_agv and agv_iv:
         fleet = len(st.agvs)
         base = int(round(p.charging_reserve_frac * fleet))
@@ -160,11 +178,11 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
             L = max(1, m.slot(m.now + 90))
             ivs.append(md.NewIntervalVar(0, L, L, "agv_low"))
             dem.append(low)
-        md.AddCumulative(ivs, dem, fleet)
+        cumulative(ivs, dem, fleet, "agv")
     if m.cfg.use_agv:
         for y in st.blocks:
             if asc_iv[y.id]:
-                md.AddCumulative(asc_iv[y.id], asc_dem[y.id], int(m.asc_cap[y.id][0]))
+                cumulative(asc_iv[y.id], asc_dem[y.id], int(m.asc_cap[y.id][0]), f"asc_{y.id}")
     if m.cfg.use_yard:
         for y in st.blocks:
             ivs, dem = list(yard_iv[y.id]), list(yard_dem[y.id])
@@ -178,7 +196,7 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
                 for k, s0 in enumerate(range(step, H, step)):
                     ivs.append(md.NewIntervalVar(s0, H - s0, H, f"bg_{y.id}_{k}"))
                     dem.append(int(math.ceil(y.bg_teu_per_h)))
-            md.AddCumulative(ivs, dem, cap)
+            cumulative(ivs, dem, cap, f"yard_{y.id}")
 
     # diversity: differ from earlier solutions in at least min_diff vessels' options
     for prev in avoid or []:
@@ -193,6 +211,14 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
         if diffs:
             md.Add(sum(diffs) >= min(min_diff, len(diffs)))
 
+    if hint is not None:
+        for vid, lits in P.items():
+            po = hint.placed.get(vid)
+            if po is None:
+                continue
+            for o, lit in zip(OPTS[vid], lits, strict=True):
+                md.AddHint(lit, 1 if o == po[0] else 0)
+            md.AddHint(S[vid], int(min(max(po[1], 0), H)))
     md.Minimize(sum(obj) if obj else 0)
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = float(time_limit)

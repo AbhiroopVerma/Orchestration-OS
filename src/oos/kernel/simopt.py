@@ -4,7 +4,8 @@ Why: experiments/port_model_validation.py shows deterministic planning models ra
 well against the stochastic twin (Spearman ~0.7-0.8). So instead of trusting the planner's objective, we
 let the planner *propose* neighbours and the twin *judge* them:
 
-  1. evaluate the start plan on ``search_seeds`` (common random numbers)
+  1. evaluate the start plan(s) on ``search_seeds`` (common random numbers); start from the best
+     (multi-start: the first start is the reference, normally the incumbent)
   2. each round: ask the domain for ``batch`` neighbour plans, simulate them on the same seeds in parallel
   3. accept the best neighbour if its profile score beats the current plan by ``min_gain``
   4. stop after ``rounds`` or when a round brings no improvement ``patience`` times
@@ -28,7 +29,7 @@ from .types import KPISpec, Plan, Profile
 def twin_search(
     domain,
     state,
-    start: Plan,
+    start: Plan | list[Plan],
     reference_means: dict[str, float] | None,
     profile: Profile,
     neighbor_fn: Callable[[object, Plan, np.random.Generator, int], list[Plan]],
@@ -49,10 +50,11 @@ def twin_search(
     def means(rows):
         return {k: float(np.mean([r[k] for r in rows])) for k in specs}
 
-    cur = start
-    cur_m = means(simulate_matrix(domain, state, [cur], seeds, workers)[0])
-    ref = reference_means or cur_m
-    cur_s = profile_score(cur_m, ref, profile, specs)
+    starts = start if isinstance(start, list) else [start]
+    res0 = simulate_matrix(domain, state, starts, seeds, workers)
+    ref = reference_means or means(res0[0])  # first start = incumbent = reference
+    scored0 = [(profile_score(means(r), ref, profile, specs), p) for p, r in zip(starts, res0, strict=True)]
+    cur_s, cur = max(scored0, key=lambda x: x[0])
     history = [{"round": 0, "score": cur_s, "plan": cur.id}]
     stale = 0
     for r in range(1, rounds + 1):
@@ -62,10 +64,10 @@ def twin_search(
         if not cands:
             break
         res = simulate_matrix(domain, state, cands, seeds, workers)
-        scored = [(profile_score(means(rows), ref, profile, specs), p, means(rows)) for p, rows in zip(cands, res, strict=True)]
-        best_s, best_p, best_m = max(scored, key=lambda x: x[0])
+        scored = [(profile_score(means(rows), ref, profile, specs), p) for p, rows in zip(cands, res, strict=True)]
+        best_s, best_p = max(scored, key=lambda x: x[0])
         if best_s > cur_s + min_gain:
-            cur, cur_s, cur_m = best_p, best_s, best_m
+            cur, cur_s = best_p, best_s
             stale = 0
         else:
             stale += 1

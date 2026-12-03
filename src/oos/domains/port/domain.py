@@ -112,12 +112,13 @@ class PortDomain:
         w = planning_weights(profile)
         used = "sa"
         sch = None
+        init = m.choice_from_plan(incumbent)
+        sa = anneal(m, w, init, iters=self.sa_iters, seed=self.seed, time_limit=time_limit)
+        sch = sa
         if solver in ("cpsat", "auto") and cpsat.available():
-            sch = cpsat.solve(m, w, incumbent=incumbent, time_limit=time_limit, seed=self.seed)
-            used = "cpsat" if sch is not None else "sa"
-        if sch is None:
-            init = m.choice_from_plan(incumbent)
-            sch = anneal(m, w, init, iters=self.sa_iters, seed=self.seed, time_limit=time_limit)
+            cp = cpsat.solve(m, w, incumbent=incumbent, time_limit=time_limit, seed=self.seed, hint=sa)
+            if cp is not None and cp.cost <= sa.cost:
+                sch, used = cp, "cpsat"
         return m.to_plan(sch, pid, f"{used}:{profile.name}", extras={"charging": {"policy": charging}},
                          meta={"solve_time_s": round(time.perf_counter() - t0, 3), "profile": profile.name})
 
@@ -152,14 +153,16 @@ class PortDomain:
         # twin-guided search from the incumbent: planner proposes, simulator judges (search seeds 1000+)
         if self.twin_rounds > 0 and self.twin_profile in prof:
             t0 = time.perf_counter()
+            starts = [inc] + [p for p in out if p.id != inc.id and not any(
+                v.severity == "error" for v in self.validate(state, p))]
             best, hist = twin_search(
-                self, state, inc, None, prof[self.twin_profile],
+                self, state, starts, None, prof[self.twin_profile],
                 lambda st_, pl, rng, n: self.neighbors(st_, incumbent, pl, rng, n),
                 rounds=self.twin_rounds, batch=self.twin_batch,
                 search_seeds=[1000 + i for i in range(self.twin_seeds)], workers=self.workers, seed=self.seed,
             )
             self.last_twin_history = hist
-            if best is not inc:
+            if best is not inc and best.source in ("twin-neighbour",):
                 tw = best.copy(new_id=f"twin-{self.twin_profile}", source=f"twin:{self.twin_profile}")
                 tw.meta.update({"solve_time_s": round(time.perf_counter() - t0, 2), "twin_history": hist})
                 self._count_changes(incumbent, tw)
