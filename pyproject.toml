@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "orchestration-os"
+version = "0.1.0"
+description = "One orchestration kernel (predict -> constrain -> optimise -> simulate -> explain -> approve) with port (PortSync) and factory (FactoryOS) domain packs."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Abhiroop Verma" }]
+dependencies = [
+  "numpy>=1.26",
+  "pandas>=2.0",
+  "scipy>=1.11",
+  "pydantic>=2.5",
+]
+
+[project.optional-dependencies]
+# Exact optimiser (CP-SAT). Everything else runs without it; tests skip if missing.
+opt = ["ortools>=9.10"]
+api = ["fastapi>=0.110", "uvicorn>=0.29"]
+ui = ["streamlit>=1.33", "plotly>=5.20"]
+ml = ["scikit-learn>=1.4", "lightgbm>=4.3"]
+rl = ["gymnasium>=0.29"]
+data = ["pyarrow>=15"]
+dev = ["pytest>=8", "ruff>=0.4"]
+all = ["orchestration-os[opt,api,ui,ml,rl,data,dev]"]
+
+[project.scripts]
+oos = "oos.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["slow: longer-running tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["E501", "B008", "SIM108"]
