@@ -24,7 +24,6 @@ import time
 
 from .planning import TERM_SCALE, PortPlanningModel, Schedule
 
-
 LAST: dict = {}  # diagnostics of the last solve (status, model validation, stats)
 
 
@@ -59,7 +58,7 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
     yard_iv: dict[str, list] = {y.id: [] for y in st.blocks}
     yard_dem: dict[str, list] = {y.id: [] for y in st.blocks}
     obj = []
-    S, P, OPTS = {}, {}, {}
+    S, P, OPTS, BOUNDS = {}, {}, {}, {}
 
     if not hasattr(m, "ref") and incumbent is not None:
         init = m.choice_from_plan(incumbent)
@@ -82,6 +81,7 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
             ub = max(lb, H - min(o.dur for o in opts) - gap)
         Sv = md.NewIntVar(lb, ub, f"S_{vid}")
         S[vid], OPTS[vid] = Sv, opts
+        BOUNDS[vid] = (lb, ub)
         lits = []
         for i, o in enumerate(opts):
             lit = md.NewBoolVar(f"p_{vid}_{i}")
@@ -222,7 +222,8 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
                 continue
             for o, lit in zip(OPTS[vid], lits, strict=True):
                 md.AddHint(lit, 1 if o == po[0] else 0)
-            md.AddHint(S[vid], int(min(max(po[1], S[vid].Proto().domain[0]), S[vid].Proto().domain[-1])))
+            lo, hi = BOUNDS[vid]
+            md.AddHint(S[vid], int(min(max(po[1], lo), hi)))
     md.Minimize(sum(obj) if obj else 0)
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = float(time_limit)
@@ -231,8 +232,7 @@ def solve(m: PortPlanningModel, weights: dict[str, float], incumbent=None, time_
     status = solver.Solve(md)
     LAST.clear()
     LAST.update({"status": solver.StatusName(status), "validation": md.Validate(),
-                 "wall_s": solver.WallTime(), "n_vars": len(md.Proto().variables),
-                 "n_constraints": len(md.Proto().constraints)})
+                 "wall_s": solver.WallTime()})
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return None
     placed = {}
