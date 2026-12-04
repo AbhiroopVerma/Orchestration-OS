@@ -6,6 +6,7 @@
     oos datagen factory --preset small --out data/factory [--seed 0]
     oos datagen port   --days 90 --ops-days 1 --out data/port
     oos check-data     data/factory
+    oos dashboard      --out docs  [--single runs/dashboard.html]  # static site for GitHub Pages
 """
 
 from __future__ import annotations
@@ -156,6 +157,17 @@ def check_data(a) -> None:
         print(score(rep, pd.read_csv(log_path), "telemetry").round(3).to_string(index=False))
 
 
+def dashboard(a) -> None:
+    from .dashboard.build import build_payload, write_single, write_site
+
+    dash, rep = build_payload(seeds_port=a.seeds_port, seeds_factory=a.seeds_factory, workers=a.workers,
+                              twin_rounds=0 if a.fast else 5)
+    if a.out:
+        print("site:", write_site(a.out, dash, rep))
+    if a.single:
+        print("single file:", write_single(a.single, dash, rep))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="oos", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -184,6 +196,13 @@ def main(argv: list[str] | None = None) -> None:
     g.add_argument("--out", required=True)
     c = sub.add_parser("check-data")
     c.add_argument("root")
+    b = sub.add_parser("dashboard", help="build the static dashboard (GitHub Pages) from fresh runs")
+    b.add_argument("--out", default=None, help="site folder, e.g. docs")
+    b.add_argument("--single", default=None, help="also write one self-contained HTML file")
+    b.add_argument("--seeds-port", type=int, default=20)
+    b.add_argument("--seeds-factory", type=int, default=30)
+    b.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1))
+    b.add_argument("--fast", action="store_true", help="skip twin-guided search (quicker, less optimal)")
     a = ap.parse_args(argv)
     if a.cmd == "demo":
         a.seeds = a.seeds or (20 if a.domain == "port" else 30)
@@ -194,6 +213,10 @@ def main(argv: list[str] | None = None) -> None:
         datagen(a)
     elif a.cmd == "check-data":
         check_data(a)
+    elif a.cmd == "dashboard":
+        if not (a.out or a.single):
+            a.single = "runs/dashboard.html"
+        dashboard(a)
 
 
 if __name__ == "__main__":

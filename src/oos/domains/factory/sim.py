@@ -22,8 +22,10 @@ from .model import FactoryState
 
 
 class FactorySim:
-    def __init__(self, st: FactoryState, plan: Plan, seed: int):
+    def __init__(self, st: FactoryState, plan: Plan, seed: int, log: bool = False):
         self.st, self.plan, self.p = st, plan, st.params
+        # optional segments log: (machine, kind run|down|pm, start, end, op id) for replay / dashboards
+        self.segments: list[tuple] | None = [] if log else None
         self.S = Streams(seed)
         self.env = Environment(start=st.now)
         self.done: dict[str, Event] = {}
@@ -77,6 +79,8 @@ class FactorySim:
                 # PM waits until its planned time (it is a booked slot), then renews the clock
                 if planned_start > env.now:
                     yield env.timeout(planned_start - env.now)
+                if self.segments is not None:
+                    self.segments.append((mid, "pm", env.now, env.now + mc.pm_duration_min, None))
                 yield env.timeout(mc.pm_duration_min)
                 self.k["pm_min"] += mc.pm_duration_min
                 self.k["n_pm"] += 1
@@ -95,11 +99,15 @@ class FactorySim:
             while work > 1e-9:
                 to_fail = (ttf_age - age) * 60.0
                 if to_fail >= work:
+                    if self.segments is not None:
+                        self.segments.append((mid, "run", env.now, env.now + work, oid))
                     yield env.timeout(work)
                     age += work / 60.0
                     self.k["busy_min"] += work
                     work = 0.0
                 else:
+                    if self.segments is not None:
+                        self.segments.append((mid, "run", env.now, env.now + max(0.0, to_fail), oid))
                     yield env.timeout(max(0.0, to_fail))
                     age = ttf_age
                     self.k["busy_min"] += max(0.0, to_fail)
@@ -108,6 +116,8 @@ class FactorySim:
                     self.k["failures"] += 1
                     self.k["fail_cost"] += mc.failure_cost
                     self.k["down_min"] += rep
+                    if self.segments is not None:
+                        self.segments.append((mid, "down", env.now, env.now + rep, oid))
                     yield env.timeout(rep)
                     age *= 0.5
                     ttf_age = age + weibull_residual(frng, mc.weibull_k, mc.weibull_scale_h, age)

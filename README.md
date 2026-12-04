@@ -14,6 +14,10 @@ event → apply to state → candidate plans → independent validation → stoc
 
 Everything is synthetic and reproducible from a seed. Nothing executes automatically: plans are recommendations.
 
+**Live dashboard:** https://abhiroopverma.github.io/Orchestration-OS/ — replay a day and a half of terminal operations in two
+minutes (current plan vs recommended, same simulated world), the decision with every candidate plan, the factory maintenance
+trade-off and quotes, and the synthetic data with its hidden truth. Static files in `docs/`, rebuilt with `oos dashboard --out docs`.
+
 ## Quickstart
 
 ```bash
@@ -25,6 +29,7 @@ oos demo factory --html runs/factory.html   # M3 health risk + rush order + RFQ 
 oos datagen factory --preset small --out data/factory   # 90 days of plant history with hidden ground truth
 oos datagen port --days 90 --ops-days 1 --out data/port # liner calls, ETA updates, AIS tracks, terminal ops
 oos check-data data/factory                              # data-quality checks scored vs injected errors
+oos dashboard --out docs                                 # rebuild the static dashboard from fresh runs (~1-2 min)
 pytest -q
 ```
 
@@ -52,7 +57,8 @@ src/oos/domains/port/  model, generator, planning model (SGS + annealer), CP-SAT
 src/oos/domains/factory/  model, generator, planning (FJSP + PM), CP-SAT, twin, validator, QuotePulse
 src/oos/datagen/       factory + port history generators with hidden ground truth, dirty-data injection
 experiments/           planning-model validation vs the twin, ground-truth recovery baselines
-docs/                  DESIGN.md (architecture + decisions), DATA.md (sources + schemas), RESULTS.md
+src/oos/dashboard/     payload builder (runs + packed replay logs) and the plain-JS/CSS front end
+docs/                  the built dashboard (index.html, assets/, data/) + DESIGN.md, DATA.md, RESULTS.md
 ```
 
 ## Docs

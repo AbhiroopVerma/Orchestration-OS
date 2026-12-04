@@ -199,6 +199,8 @@ class PortSim:
             env.process(self._berth(bid))
         for b in self.blocks.values():
             env.process(self._gate(b))
+        if self.logs is not None:
+            env.process(self._sampler())
         demand = self.plan.extras.get("agv_demand")
         self.demand = None
         if demand and demand.get("profile"):
@@ -459,6 +461,17 @@ class PortSim:
         self.chargers.release()
         self.pool.put(u)
 
+    def _sampler(self, every: float = 15.0):
+        """Log yard occupancy and yard-crane queues for the whole run (replay / dashboards)."""
+        env = self.env
+        while True:
+            for b in self.blocks.values():
+                self.logs["yard_snapshots"].append({"t": env.now, "block": b.id, "occupancy_teu": round(b.occ, 1),
+                                                    "util": round(b.occ / b.cap, 4), "asc_queue": b.asc.queue_len})
+            if self.calls and all(c.depart is not None for c in self.calls.values()):
+                return
+            yield env.timeout(every)
+
     def _gate(self, b: _Block):
         rng = self.S.get("gate", b.id)
         env = self.env
@@ -468,9 +481,6 @@ class PortSim:
             delta = b.bg * 0.5 + rng.normal(0, 6.0)
             b.occ = min(b.cap, max(0.0, b.occ + delta))
             self.yard_peak = max(self.yard_peak, b.occ / b.cap)
-            if self.logs is not None:
-                self.logs["yard_snapshots"].append({"t": env.now, "block": b.id, "occupancy_teu": round(b.occ, 1),
-                                                    "util": round(b.occ / b.cap, 4), "asc_queue": b.asc.queue_len})
 
     # ------------------------------------------------------------------------------------------
     def run(self) -> dict[str, float]:

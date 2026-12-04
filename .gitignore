@@ -7,8 +7,8 @@ __pycache__/
 build/
 dist/
 # generated datasets and run artefacts (reproducible from seed + config)
-data/
-runs/
+/data/
+/runs/
 *.sqlite
 *.db
 !tests/fixtures/**
