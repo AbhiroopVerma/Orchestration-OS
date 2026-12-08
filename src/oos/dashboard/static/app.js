@@ -156,7 +156,9 @@
     const bar = h("header", { class: "bar glass" },
       h("div", { class: "mark" }, "Orchestration OS", h("small", {}, "port + factory decision engine")),
       h("nav", { class: "tabs", role: "tablist" }, TABS.map(([id, label]) =>
-        h("button", { role: "tab", id: "tab-" + id, "aria-controls": id, onclick: () => go(id) }, label))));
+        h("button", { role: "tab", id: "tab-" + id, "aria-controls": id, onclick: () => go(id) }, label)),
+        // the long-form report exists only on the site build, not in the single-file version
+        document.querySelector('script[src="data/dashboard.js"]') ? h("a", { class: "tablink", href: "report.html" }, "Report") : null));
     document.body.prepend(bar);
     const main = $("main");
     for (const [id] of TABS) main.append(h("section", { id, role: "tabpanel", "aria-labelledby": "tab-" + id, hidden: true }));

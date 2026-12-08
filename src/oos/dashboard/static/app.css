@@ -75,6 +75,8 @@ a { color: var(--tide); }
   padding: 7px 14px; border-radius: var(--r-ctl); cursor: pointer;
 }
 .tabs button:hover { color: var(--ink); }
+.tabs a.tablink { font: 600 15px var(--display); color: var(--sodium); text-decoration: none; padding: 7px 14px; border-radius: var(--r-ctl); white-space: nowrap; }
+.tabs a.tablink:hover { background: var(--glass-strong); }
 @media (max-width: 760px) {
   .bar { flex-wrap: wrap; gap: 6px; padding: 10px 12px; top: 6px; }
   .mark small { display: none; }

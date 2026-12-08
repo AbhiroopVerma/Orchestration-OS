@@ -24,8 +24,9 @@ ui = ["streamlit>=1.33", "plotly>=5.20"]
 ml = ["scikit-learn>=1.4", "lightgbm>=4.3"]
 rl = ["gymnasium>=0.29"]
 data = ["pyarrow>=15"]
+site = ["markdown>=3.5"]  # renders docs/REPORT.md into the website
 dev = ["pytest>=8", "ruff>=0.4"]
-all = ["orchestration-os[opt,api,ui,ml,rl,data,dev]"]
+all = ["orchestration-os[opt,api,ui,ml,rl,data,dev,site]"]
 
 [project.scripts]
 oos = "oos.cli:main"
