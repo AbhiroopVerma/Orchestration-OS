@@ -20,9 +20,11 @@ def test_dashboard_builds(tmp_path):
     assert {c["v"] for c in r0["calls"]} >= {v["id"] for v in port["state"]["vessels"]}
     assert factory["quotes"] and factory["replays"]
     dash = {"built": "test", "build_s": 0, "port": port, "factory": factory,
-            "data": {"note": "skipped in test"}}
+            "data": {"note": "skipped in test", "bad": float("nan")}}
     site = write_site(tmp_path / "site", dash, {"port": rep})
-    assert site.exists() and (tmp_path / "site" / "data" / "replays.json").exists()
-    json.loads((tmp_path / "site" / "data" / "dashboard.json").read_text())
+    assert site.exists() and (tmp_path / "site" / "data" / "replays.js").exists()
+    js = (tmp_path / "site" / "data" / "dashboard.js").read_text()
+    assert js.startswith("window.__OOS__=") and "NaN" not in js
+    json.loads(js[len("window.__OOS__="):-1])  # strict JSON inside: no NaN / Infinity
     single = write_single(tmp_path / "one.html", dash, {"port": rep}).read_text()
     assert "window.__OOS__" in single and "</script>" in single and "<\\/" not in single.split("window.__OOS__")[0]

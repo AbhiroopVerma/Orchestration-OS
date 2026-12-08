@@ -626,8 +626,11 @@
   async function getReplays() {
     if (REPLAYS) return REPLAYS;
     if (window.__OOS_REPLAYS__) return (REPLAYS = window.__OOS_REPLAYS__);
-    const r = await fetch("data/replays.json"); if (!r.ok) throw new Error(r.status + " " + r.statusText);
-    return (REPLAYS = await r.json());
+    await new Promise((ok, fail) => {  // script tag, not fetch(): also works when the page is opened from disk
+      const sc = document.createElement("script"); sc.src = "data/replays.js"; sc.onload = ok;
+      sc.onerror = () => fail(new Error("data/replays.js not found")); document.head.append(sc);
+    });
+    return (REPLAYS = window.__OOS_REPLAYS__);
   }
 
   // ------------------------------------------------------------------ remaining tabs live in part 2
@@ -925,10 +928,9 @@
   // ------------------------------------------------------------------ boot
   async function boot() {
     shell();
-    try {
-      D = window.__OOS__ || (await (await fetch("data/dashboard.json")).json());
-    } catch (e) {
-      $("main").prepend(h("div", { class: "loading" }, "Could not load data/dashboard.json. Build it with: oos dashboard"));
+    D = window.__OOS__;
+    if (!D) {
+      $("main").prepend(h("div", { class: "loading" }, "Dashboard data (data/dashboard.js) is missing. Build it with: oos dashboard --out docs"));
       return;
     }
     go(location.hash.slice(1) || "overview", false);

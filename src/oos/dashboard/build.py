@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import time
 from pathlib import Path
@@ -38,8 +39,20 @@ def build_payload(seeds_port: int = 20, seeds_factory: int = 30, workers: int = 
     return dash, replays
 
 
+def _clean(o):
+    """NaN / inf are valid JavaScript but invalid JSON: turn them into null everywhere."""
+    if isinstance(o, float):
+        return None if math.isnan(o) or math.isinf(o) else o
+    if isinstance(o, dict):
+        return {k: _clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_clean(v) for v in o]
+    return o
+
+
 def _dump(obj) -> str:
-    return json.dumps(obj, separators=(",", ":"), default=str)
+    # allow_nan=False makes any leftover NaN a build error instead of a broken page
+    return json.dumps(_clean(json.loads(json.dumps(obj, default=str))), separators=(",", ":"), allow_nan=False)
 
 
 def write_site(out: str | Path, dash: dict, replays: dict) -> Path:
@@ -48,14 +61,23 @@ def write_site(out: str | Path, dash: dict, replays: dict) -> Path:
     (out / "data").mkdir(parents=True, exist_ok=True)
     shutil.copy(STATIC / "app.css", out / "assets" / "app.css")
     shutil.copy(STATIC / "app.js", out / "assets" / "app.js")
-    (out / "data" / "dashboard.json").write_text(_dump(dash))
-    (out / "data" / "replays.json").write_text(_dump(replays))
+    # data as script files (not fetched JSON): works on GitHub Pages *and* when index.html is opened from disk,
+    # where browsers block fetch(). The replay file is injected lazily by app.js when the PortSync tab opens.
+    for stale in ("dashboard.json", "replays.json"):
+        (out / "data" / stale).unlink(missing_ok=True)
+    (out / "data" / "dashboard.js").write_text("window.__OOS__=" + _js(dash) + ";")
+    (out / "data" / "replays.js").write_text("window.__OOS_REPLAYS__=" + _js(replays) + ";")
     html = (STATIC / "index.html").read_text()
     html = html.replace("<!--CSS-->", '<link rel="stylesheet" href="assets/app.css">')
-    html = html.replace("<!--DATA-->", "").replace("<!--JS-->", '<script src="assets/app.js"></script>')
+    html = html.replace("<!--DATA-->", '<script src="data/dashboard.js"></script>')
+    html = html.replace("<!--JS-->", '<script src="assets/app.js"></script>')
     (out / "index.html").write_text(html)
     (out / ".nojekyll").write_text("")  # serve files as-is on GitHub Pages
     return out / "index.html"
+
+
+def _js(obj) -> str:
+    return _dump(obj).replace("</", "<\\/")
 
 
 def write_single(path: str | Path, dash: dict, replays: dict) -> Path:
@@ -64,9 +86,8 @@ def write_single(path: str | Path, dash: dict, replays: dict) -> Path:
     html = (STATIC / "index.html").read_text()
     css = (STATIC / "app.css").read_text()
     js = (STATIC / "app.js").read_text()
-    safe = lambda s: s.replace("</", "<\\/")  # noqa: E731
     html = html.replace("<!--CSS-->", f"<style>\n{css}\n</style>")
-    html = html.replace("<!--DATA-->", f"<script>window.__OOS__={safe(_dump(dash))};window.__OOS_REPLAYS__={safe(_dump(replays))};</script>")
+    html = html.replace("<!--DATA-->", f"<script>window.__OOS__={_js(dash)};window.__OOS_REPLAYS__={_js(replays)};</script>")
     html = html.replace("<!--JS-->", f"<script>\n{js}\n</script>")
     path.write_text(html)
     return path
